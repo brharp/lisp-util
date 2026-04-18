@@ -8,6 +8,7 @@
 (defvar *cgi-query-alist* nil)
 (defvar *cgi-cookie-string* nil)
 (defvar *cgi-cookie-alist* nil)
+(defvar *cgi-post-data* nil)
 (defvar *cgi-form-data* nil)
 
 (defun cgi-get-query (name)
@@ -105,11 +106,17 @@
 (defun cgi-content-length ()
   (or (cgi-parse-content-length (get-env "CONTENT_LENGTH")) 0))
 
+(defun cgi-post-data ()
+  (or *cgi-post-data*
+      (setq *cgi-post-data*
+	    (let ((body (make-string (cgi-content-length))))
+	      (read-sequence body *standard-input*)
+	      body))))
+	      
 (defun cgi-get-form-data ()
   (or *cgi-form-data*
       (setq *cgi-form-data*
-	    (let ((body (make-string (cgi-content-length))))
-	      (read-sequence body *standard-input*)
+	    (let ((body (cgi-post-data)))
 	      (cgi-parse-query-string body)))))
 
 (defun cgi-send-redirect (url)
