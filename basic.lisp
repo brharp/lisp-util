@@ -3,6 +3,141 @@
 (defvar *rg* nil "the GOTO environment")
 (defvar *rn* nil "the NEXT environment")
 
+(basic (10 LET X = (+ X 1))
+       (20 PRINT X)
+       (30 IF (< X 10) GOTO 10))
+
+
+(defmacro basic (&rest code)
+  (let ((lines (parse-basic code)))
+    (compile-basic lines)))
+
+
+(defun compile-basic (lines)
+  (let ((compiled-lines (mapcar #'compile-line lines)))
+    `(let ((*rv* (make-hash-table))
+	   (*rn* (make-hash-table))
+	   (*rg* (make-hash-table)))
+       ;; Pre-register all line continuations
+       ,@(mapcar (lambda (entry)
+		   `(setf (gethash ,(car entry) *rg*)
+			  ,(cdr entry)))
+		 compiled-lines)
+
+       ;; Start execution at first line
+       (funcall (gethash ,(caar compiled-lines) *rg*)))))
+
+
+(defun compile-line (line k)
+  (destructuring-bind (ln . stmt) line
+    (cons ln (compile-statement stmt))))
+
+
+(defun compile-statement (stmt k)
+  (case (car stmt)
+    (LET
+	(destructuring-bind (_ var _ expr) stmt
+	  (let ((ce (compile-expr expr)))
+	    (lambda ()
+	      (labels ((continue () (funcall k)))
+		(funcall ce (lambda (v)
+			      (setf (gethash var *rv*) v)
+			      (continue))))))))
+    
+    (PRINT
+     (let ((ces (mapcar #'compile-expr (cdr stmt))))
+       (lambda ()
+	 (labels ((continue () (funcall k)))
+	   (funcall (reduce (lambda (rest ce)
+			      (lambda ()
+				(funcall ce (lambda (v)
+					      (format t "~A " v)
+					      (funcall rest)))))
+			    ces
+			    :from-end t
+			    :initial-value (lambda ()
+					     (terpri)
+					     (continue))))))))
+
+    (GOTO
+     (let ((target (second stmt)))
+       (lambda ()
+	 (funcall (gethash target *rg*)))))
+
+    (IF
+     (destructuring-bind (_ e1 op e2 _ target) stmt
+       (let ((c1 (compile-expr e1))
+	     (c2 (compile-expr e2)))
+	 (lambda ()
+	   (labels ((continue () (funcall k)))
+	     (funcall c1 (lambda (v1)
+			   (funcall c2 (lambda (v2)
+					 (if (relop op v1 v2)
+					     (funcall (gethash target *rg*))
+					     (continue)))))))))))
+
+    (FOR
+     (destructuring-bind (_ var _ start _ end
+			    &optional (_ step)) stmt
+       (let ((step (or step 1)))
+	 (lambda ()
+	   (setf (gethash var *rv*) (eval-expr start))
+	   (labels ((loop ()
+		     (let ((v (gethash var *rv*)))
+		       (if (<= v (eval-expr end))
+			   (progn
+			     (setf (gethash var *rv*) (+ v step))
+			     (funcall k))
+			   (funcall k)))))
+	     (setf (gethash var *rn*) #'loop)
+	     (funcall k))))))
+
+    (NEXT
+     (let ((var (second stmt)))
+       (lambda ()
+	 (funcall (gethash var *rn*)))))
+    
+    (END
+     (lambda () nil))))
+
+(defun compile-expr (e)
+  (cond
+    ((numberp e)
+     (lambda (k)
+       (funcall k e)))
+    ((symbolp e)
+     (lambda (k)
+       (funcall k (gethash e *rv*))))
+    ((listp e)
+     (compile-call e))
+    (t (error "Bad expression ~A" e))))
+
+(defun eval-expr (e)
+  (cond
+    ((numberp e) e)
+    ((symbolp e) (gethash e *rv*))
+    ((listp e)
+     (destructuring-bind (op a b) e
+       (case op
+	 (+ (+ (eval-expr a) (eval-expr b)))
+	 (- (- (eval-expr a) (eval-expr b)))
+	 (* (* (eval-expr a) (eval-expr b)))
+	 (/ (/ (eval-expr a) (eval-expr b))))))))
+
+(let ((*rv* (make-hash-table)))
+  (setf (gethash 'x *rv*) 42)
+  (assert (equal (eval-expr 'x) (eval-expr 42)))
+  (setf (gethash 'y *rv*) 2)
+  (assert (equal (eval-expr '(/ x y)) 21)))
+
+
+
+
+    
+
+
+;;
+  
 (defclass value ()
   ())
 
